@@ -1,0 +1,22 @@
+services:
+  hub:
+    build: .
+    image: mcp-hub:local
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${HUB_HOST_PORT:-8000}:8000"
+    environment:
+      - HUB_STDIO
+      - HUB_URLS
+      - HUB_HOSTS=localhost,127.0.0.1,hub
+    volumes:
+      - hub-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/login', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+volumes:
+  hub-data:

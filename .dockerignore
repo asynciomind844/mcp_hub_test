@@ -1,0 +1,12 @@
+*
+!auth.py
+!connections.py
+!demo.py
+!hub.py
+!journal.py
+!stdio_clock.py
+!upstream.py
+!templates/
+!templates/**
+!pyproject.toml
+!uv.lock
