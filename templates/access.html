@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ 'Вход' if login else 'API-ключи' }} · MCP Hub</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#edf2fa;background:#0b0e13;font:15px/1.55 system-ui,sans-serif;color-scheme:dark}
+main{width:min(850px,93%);margin:45px auto}
+main.login{width:min(430px,93%);margin:14vh auto}
+nav,form,.row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+nav{padding-bottom:18px;border-bottom:1px solid #29313d}
+a,small,p{color:#aab6c7;text-decoration:none}
+a:hover,.active,.logo{color:#54e2ce}
+.logo{display:flex;gap:3px;align-items:center;transform:skew(-16deg)}
+.logo i{height:18px;width:6px;border-radius:2px;background:currentColor}
+.logo i:nth-child(2){height:29px}
+section{margin:16px 0;background:#12171f;border:1px solid #29313d;border-radius:14px;padding:24px;overflow-wrap:anywhere}
+h1{font-size:26px;margin:26px 0 10px}
+h2{font-size:18px;margin:0}
+input,button{padding:11px 15px;border:1px solid #394556;border-radius:9px;font:inherit;background:#171d27}
+input{flex:1;min-width:0}
+button{cursor:pointer}
+button:hover{border-color:#54e2ce}
+.primary{color:#0a2321;background:#54e2ce;font-weight:600}
+.push{margin-left:auto}
+.error{color:#ff95a4}
+.login input,.login button{flex:auto;width:100%}
+code{font-size:14px}
+#token{display:block;padding:14px;background:#090e13;margin:14px 0;user-select:all;word-break:break-all}
+@media(max-width:550px){nav{gap:9px;font-size:13px}nav button{padding:6px}section{padding:17px}}
+</style>
+<main class="{{ 'login' if login }}">
+<nav><span class="logo" role="img" aria-label="MCP Hub"><i></i><i></i><i></i></span>
+{% if not login %}
+<a href="/">Серверы</a><a href="/analytics">Аналитика</a><a class="active" href="/keys">API-ключи</a>
+<form class="push" method="post" action="/logout"><button>Выйти</button></form>
+{% endif %}
+</nav>
+{% if error %}<p role="alert" class="error">{{ error }}</p>{% endif %}
+{% if login %}
+<section>
+<h1>Вход в панель</h1>
+{% if configured %}
+<form method="post" action="/login">
+<label for="password">Пароль администратора</label>
+<input id="password" type="password" name="password" autocomplete="current-password" maxlength="256" autofocus required>
+<button class="primary">Войти</button>
+</form>
+{% else %}
+<p>Задайте пароль администратора в терминале из папки проекта.</p>
+<code>uv run python auth.py</code>
+<p><a class="active" href="/login">Я задал пароль →</a></p>
+{% endif %}
+</section>
+{% else %}
+<h1>API-ключи</h1>
+<p>Каждый ключ даёт агенту доступ ко всем включённым инструментам через <code>/mcp</code>.</p>
+{% if token %}
+<section>
+<h2 class="active">Ключ создан</h2>
+<p>Сохраните его сейчас. После закрытия страницы останутся только последние шесть символов.</p>
+<code id="token">{{ token }}</code>
+<div class="row"><button class="primary" onclick="navigator.clipboard.writeText(document.querySelector('#token').textContent).then(()=>this.textContent='Скопировано')">Копировать</button><a href="/keys">Готово</a></div>
+</section>
+{% else %}
+<section><form method="post" action="/keys">
+<input name="name" aria-label="Имя агента" placeholder="Имя агента, например Telegram-бот" maxlength="60" required>
+<button class="primary">Создать ключ</button></form></section>
+{% endif %}
+<p>Заголовок запроса <code>Authorization: Bearer &lt;ключ&gt;</code></p>
+{% for id,name,suffix,created,revoked in entries %}
+<section class="row"><div><h2>{{ name }} <small>#{{ id }}</small></h2>
+<code>••••••{{ suffix }}</code> · <small>{{ created }} UTC</small></div>
+{% if revoked %}<small class="push">Отозван {{ revoked }} UTC</small>
+{% else %}<form class="push" method="post" action="/keys/{{ id }}/revoke" onsubmit="return confirm('Отозвать ключ №{{ id }}? Агент потеряет доступ.')">
+<span class="active">Активен</span><button class="error">Отозвать</button></form>{% endif %}
+</section>
+{% endfor %}
+{% endif %}
+</main>
+</html>

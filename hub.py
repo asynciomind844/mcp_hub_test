@@ -2,7 +2,7 @@ import asyncio
 import os
 import sqlite3
 import time
-import journal
+
 from contextlib import asynccontextmanager, closing
 
 import httpx
@@ -16,10 +16,12 @@ from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.routing import Route
 
+import auth
+import journal
+from auth import DB, sql
 from demo import catalog, payments
 
 BASE = "http://127.0.0.1:" + os.getenv("HUB_PORT", "8000")
-DB = os.getenv("HUB_DB", "hub.sqlite")
 DEMOS = {"catalog": BASE + "/catalog/mcp", "payments": BASE + "/payments/mcp"}
 ALLOWED = set(DEMOS.values()) | set(os.getenv("HUB_URLS", "").split())
 server = Server("mcp-hub")
@@ -27,14 +29,10 @@ manager = StreamableHTTPSessionManager(server, stateless=True, json_response=Tru
 templates = Jinja2Templates(directory="templates")
 
 
-def sql(statement, args=()):
-    with closing(sqlite3.connect(DB)) as db, db:
-        return db.execute(statement, args).fetchall()
-
-
 @asynccontextmanager
 async def lifespan(app):
     sql("CREATE TABLE IF NOT EXISTS servers(name TEXT PRIMARY KEY, url TEXT UNIQUE, enabled INTEGER)")
+    auth.setup()
     journal.setup(sql)
     for name, url in DEMOS.items():
         sql("INSERT OR IGNORE INTO servers VALUES (?, ?, ?)", (name, url, name == "catalog"))
@@ -43,6 +41,7 @@ async def lifespan(app):
 
 
 app = FastAPI(lifespan=lifespan)
+auth.install(app, templates)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
 app.mount("/catalog", catalog.streamable_http_app())
 app.mount("/payments", payments.streamable_http_app())
@@ -56,20 +55,15 @@ class Endpoint:
 app.router.routes.append(Route("/mcp", Endpoint()))
 
 
-@app.middleware("http")
-async def check_origin(request: Request, call_next):
-    from fastapi.responses import Response
-
-    if request.headers.get("origin") not in (None, str(request.base_url).rstrip("/")):
-        return Response(status_code=403)
-    return await call_next(request)
-
-
 @asynccontextmanager
 async def connect(url):
     if url not in ALLOWED:
         raise ValueError("Запрещённый адрес")
-    async with asyncio.timeout(6), httpx.AsyncClient(follow_redirects=False) as client:
+    internal = url.partition("?")[0] in DEMOS.values()
+    headers = {"Authorization": auth.INTERNAL} if internal else {}
+    async with asyncio.timeout(6), httpx.AsyncClient(
+        follow_redirects=False, headers=headers, trust_env=not internal
+    ) as client:
         async with streamable_http_client(url, http_client=client) as (read, write, _):
             async with ClientSession(read, write) as session:
                 await session.initialize()
@@ -122,7 +116,7 @@ async def call_tool(name, arguments):
     if status in ("disabled", "connection_error"):
         result = types.CallToolResult(isError=True, content=[types.TextContent(type="text", text=message)])
     await asyncio.to_thread(journal.record, sql, name, arguments, result, started,
-                            journal.elapsed(start), connected, received, status)
+                            journal.elapsed(start), connected, received, status, server.request_context.request.state.agent)
     return result
 
 

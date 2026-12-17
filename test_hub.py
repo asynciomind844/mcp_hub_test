@@ -1,5 +1,7 @@
 import asyncio
 import os
+import re
+import secrets
 import socket
 import subprocess
 import sys
@@ -10,7 +12,11 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
 
-def test_hub(tmp_path):
+def test_hub(tmp_path, monkeypatch):
+    import auth
+    monkeypatch.setattr(auth, "DB", str(tmp_path / "test.sqlite"))
+    password = secrets.token_urlsafe(24)
+    auth.set_password(password)
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = str(sock.getsockname()[1])
@@ -27,15 +33,39 @@ def test_hub(tmp_path):
                 time.sleep(.1)
         else:
             raise AssertionError("Startup failed")
-        assert "catalog__search" in page.text
-        asyncio.run(exercise(base))
+        assert page.status_code == 303
+        asyncio.run(exercise(base, password))
     finally:
         process.terminate()
         process.wait(timeout=10)
 
 
-async def exercise(base):
-    async with httpx.AsyncClient(base_url=base) as web, streamable_http_client(base + "/mcp") as (read, write, _):
+async def exercise(base, password):
+    async with httpx.AsyncClient(base_url=base, headers={"Origin": base}) as web:
+        assert (await web.get("/api/calls")).status_code == 401
+        assert (await web.post("/keys", data={"name": "agent"})).status_code == 401
+        assert (await web.post("/catalog/mcp")).status_code == 403
+        assert (await web.post("/login", data={"password": "wrong"})).status_code == 401
+        assert (await web.post("/login", data={"password": password})).status_code == 303
+        assert "catalog__search" in (await web.get("/")).text
+        assert (await web.post("/mcp")).status_code == 401
+        assert (await web.post("/keys", headers={"Origin": "https://example.com"})).status_code == 403
+        created = await web.post("/keys", data={"name": "shop"})
+        key = re.search(r'id="token">([^<]+)', created.text)[1]
+        assert key not in (await web.get("/keys")).text
+        async with httpx.AsyncClient(headers={"Authorization": "Bearer " + key}) as client:
+            assert (await client.get(base + "/api/calls")).status_code == 401
+            await exercise_agent(base, web, client)
+            assert (await web.post("/keys/1/revoke")).status_code == 303
+            assert (await client.post(base + "/mcp")).status_code == 401
+        old_cookie = web.cookies["hub_session"]
+        assert (await web.post("/logout")).status_code == 303
+        web.cookies.set("hub_session", old_cookie)
+        assert (await web.get("/api/calls")).status_code == 401
+
+
+async def exercise_agent(base, web, client):
+    async with streamable_http_client(base + "/mcp", http_client=client) as (read, write, _):
         async with ClientSession(read, write) as agent:
             await agent.initialize()
 
@@ -59,6 +89,7 @@ async def exercise(base):
             log = (await web.get("/api/calls")).json()
             assert not log["limited"]
             denied, payment, search = log["calls"]
+            assert search["agent"] == "shop (#1)"
             assert denied["status"] == "disabled"
             assert payment["tool"] == "payments__create_invoice"
             assert payment["status"] == search["status"] == "ok"

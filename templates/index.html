@@ -40,7 +40,7 @@ nav form{margin:0 0 0 auto}
 nav a{text-decoration:none}
 @media(max-width:600px){nav{gap:8px;font-size:13px}nav button{padding:5px}nav b{margin:0}}
 </style>
-<header><nav><i role="img" aria-label="MCP Hub">&lt;/&gt;</i><a href="/analytics">Аналитика</a></nav></header>
+<header><nav><i role="img" aria-label="MCP Hub">&lt;/&gt;</i><a href="/analytics">Аналитика</a><a href="/keys">API-ключи</a><form method="post" action="/logout"><button>Выйти</button></form></nav></header>
 <main>
 <section class="row"><div><small>Адрес для агента · Streamable HTTP</small><code id="endpoint">{{ endpoint }}</code></div>
 <button class="push" onclick="navigator.clipboard.writeText(document.querySelector('#endpoint').textContent).then(()=>this.textContent='Скопировано')">Копировать</button></section>
