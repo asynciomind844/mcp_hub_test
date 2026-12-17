@@ -3,7 +3,7 @@ const num = n => n.toLocaleString('ru-RU', {maximumFractionDigits: 2})
 const clock = row => new Date(row.started).toLocaleTimeString('ru-RU')
 const total = row => row.request_tokens + row.response_tokens
 const escapeHTML = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-const labels = {ok:'Успешно', disabled:'Сервер отключён или не найден', tool_error:'Ошибка инструмента', connection_error:'Ошибка соединения'}
+const labels = {forbidden:'Доступ запрещён', ok:'Успешно', disabled:'Сервер отключён или не найден', tool_error:'Ошибка инструмента', connection_error:'Ошибка соединения'}
 let calls = [], page = 0, selected = null
 const size = 10
 
@@ -72,6 +72,7 @@ function details(r) {
     const scale = 100 / Math.max(.01,r.duration)
     $('detail').innerHTML = `<div class="item"><code>${escapeHTML(r.tool)}</code></div>
         <p class="muted">Агент · ${escapeHTML(r.agent || 'Нет данных')}</p>
+        <p class="muted">Сессия · ${escapeHTML(r.session_tag || 'Нет данных')}</p>
         <small>${new Date(r.started).toLocaleString('ru-RU')}</small>
         <p class="${r.status === 'ok' ? 'good' : 'bad'}">${labels[r.status]}</p><hr>
         <div class="item"><b>Этапы вызова</b><b>${num(r.duration)} мс</b></div>
@@ -95,7 +96,7 @@ function render() {
     const status = $('status').value
     const rows = calls.filter(r => r.started >= since &&
         (!status || (r.status === 'ok') === (status === 'ok')) &&
-        (r.tool.toLowerCase().includes(query) || r.id.includes(query) || (r.agent || '').toLowerCase().includes(query)))
+        (r.tool.toLowerCase().includes(query) || r.id.includes(query) || (r.session_tag || '').includes(query) || (r.agent || '').toLowerCase().includes(query)))
     metrics(rows)
     chart(rows)
     page = Math.min(page, Math.max(0,Math.ceil(rows.length/size)-1))

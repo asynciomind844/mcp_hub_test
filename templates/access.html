@@ -29,6 +29,11 @@ button:hover{border-color:#54e2ce}
 code{font-size:14px}
 #token{display:block;padding:14px;background:#090e13;margin:14px 0;user-select:all;word-break:break-all}
 @media(max-width:550px){nav{gap:9px;font-size:13px}nav button{padding:6px}section{padding:17px}}
+.permission{display:flex;align-items:baseline;gap:12px;padding:12px 0;width:100%}
+input[type=checkbox]{flex:none;accent-color:#54e2ce;width:17px;height:17px}
+fieldset{width:100%;border:0;padding:0;min-width:0}
+fieldset:disabled{opacity:.5}
+.permission small{display:block}
 </style>
 <main class="{{ 'login' if login }}">
 <nav><span class="logo" role="img" aria-label="MCP Hub"><i></i><i></i><i></i></span>
@@ -53,9 +58,26 @@ code{font-size:14px}
 <p><a class="active" href="/login">Я задал пароль →</a></p>
 {% endif %}
 </section>
+{% elif editing %}
+<h1>Доступ · {{ name }} #{{ key_id }}</h1>
+<p>Изменения действуют со следующего запроса во всех сессиях этого ключа.</p>
+<section><form method="post" action="/keys/{{ key_id }}/access">
+<label class="permission"><input type="checkbox" name="full" {% if full %}checked{% endif %}
+ onchange="document.querySelector('fieldset').disabled=this.checked">
+<span>Полный доступ<small>Все текущие и будущие инструменты</small></span></label>
+<fieldset {% if full %}disabled{% endif %}>
+<legend>Разрешённые инструменты</legend>
+{% for tool,description in tools|dictsort %}
+<label class="permission"><input type="checkbox" name="tools" value="{{ tool }}" {% if tool in selected %}checked{% endif %}>
+<span><code>{{ tool }}</code><small>{{ description or '' }}</small></span></label>
+{% else %}<p>Включите сервер, чтобы увидеть его инструменты.</p>{% endfor %}
+<small>Пустой список закрывает доступ ко всем инструментам.</small>
+</fieldset>
+<button class="primary">Сохранить права</button><a href="/keys">Отмена</a>
+</form></section>
 {% else %}
 <h1>API-ключи</h1>
-<p>Каждый ключ даёт агенту доступ ко всем включённым инструментам через <code>/mcp</code>.</p>
+<p>Создайте отдельный ключ для каждого агента. Все агенты подключаются к <code>/mcp</code>.</p>
 {% if token %}
 <section>
 <h2 class="active">Ключ создан</h2>
@@ -66,15 +88,16 @@ code{font-size:14px}
 {% else %}
 <section><form method="post" action="/keys">
 <input name="name" aria-label="Имя агента" placeholder="Имя агента, например Telegram-бот" maxlength="60" required>
+<label class="permission"><input type="checkbox" name="full"><span>Полный доступ<small>По умолчанию инструменты закрыты. Выберите их после создания ключа.</small></span></label>
 <button class="primary">Создать ключ</button></form></section>
 {% endif %}
 <p>Заголовок запроса <code>Authorization: Bearer &lt;ключ&gt;</code></p>
-{% for id,name,suffix,created,revoked in entries %}
+{% for id,name,suffix,created,revoked,count in entries %}
 <section class="row"><div><h2>{{ name }} <small>#{{ id }}</small></h2>
 <code>••••••{{ suffix }}</code> · <small>{{ created }} UTC</small></div>
 {% if revoked %}<small class="push">Отозван {{ revoked }} UTC</small>
 {% else %}<form class="push" method="post" action="/keys/{{ id }}/revoke" onsubmit="return confirm('Отозвать ключ №{{ id }}? Агент потеряет доступ.')">
-<span class="active">Активен</span><button class="error">Отозвать</button></form>{% endif %}
+<a class="active" href="/keys/{{ id }}/access">Права · {{ 'Полный доступ' if count is none else count|string + ' инстр.' }}</a><button class="error">Отозвать</button></form>{% endif %}
 </section>
 {% endfor %}
 {% endif %}

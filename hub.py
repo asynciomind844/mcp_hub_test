@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import sqlite3
 import time
@@ -6,7 +7,7 @@ import time
 from contextlib import asynccontextmanager, closing
 
 import httpx
-from fastapi import FastAPI, Form, Request
+from fastapi import FastAPI, Form, Request, HTTPException
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 from mcp import ClientSession, types
@@ -28,7 +29,7 @@ DEMOS = {"catalog": BASE + "/catalog/mcp", "payments": BASE + "/payments/mcp"}
 
 STDIO = upstream.stdio_profiles()
 server = Server("mcp-hub")
-manager = StreamableHTTPSessionManager(server, stateless=True, json_response=True)
+manager = StreamableHTTPSessionManager(server, stateless=False, json_response=True, session_idle_timeout=1800)
 templates = Jinja2Templates(directory="templates")
 
 
@@ -98,15 +99,39 @@ async def discover(url, credential=None):
         return None
 
 
-@server.list_tools()
-async def list_tools():
+async def inventory(allowed=None):
     rows = sql("SELECT name, url, credential FROM servers WHERE enabled")
+    if allowed is not None:
+        prefixes = {tool.partition("__")[0] for tool in allowed}
+        rows = [row for row in rows if row[0] in prefixes]
     groups = await asyncio.gather(*(discover(url, key) for _, url, key in rows))
     return [
         tool.model_copy(update={"name": f"{name}__{tool.name}"})
         for (name, _, _), group in zip(rows, groups)
         for tool in group or []
+        if allowed is None or f"{name}__{tool.name}" in allowed
     ]
+
+
+@server.list_tools()
+async def list_tools():
+    return await inventory(server.request_context.request.state.tools)
+
+
+@app.get("/keys/{key_id}/access")
+async def access(request: Request, key_id: int):
+    rows = sql("SELECT name, tools FROM api_keys WHERE id=? AND revoked IS NULL", (key_id,))
+    if not rows:
+        raise HTTPException(404)
+    name, saved = rows[0]
+    selected = set(json.loads(saved)) if saved is not None else set()
+    tools = {tool.name: tool.description for tool in await inventory()}
+    for missing in selected.difference(tools):
+        tools[missing] = "Сейчас недоступен"
+    return templates.TemplateResponse(request, "access.html", {
+        "editing": True, "name": name, "key_id": key_id, "tools": tools,
+        "full": saved is None, "selected": selected,
+    })
 
 
 @server.call_tool(validate_input=False)
@@ -118,7 +143,12 @@ async def call_tool(name, arguments):
     rows = sql("SELECT url,credential FROM servers WHERE enabled AND name=?", (prefix,))
     status = "disabled"
     message = "Инструмент недоступен"
-    if rows and tool:
+    request = server.request_context.request
+    allowed = request.state.tools
+    if allowed is not None and name not in allowed:
+        status = "forbidden"
+        message = "У агента нет доступа к инструменту"
+    elif rows and tool:
         try:
             async with connect(*rows[0]) as session:
                 connected = journal.elapsed(start)
@@ -128,10 +158,12 @@ async def call_tool(name, arguments):
         except Exception:
             status = "connection_error"
             message = "Ошибка соединения с MCP-сервером"
-    if status in ("disabled", "connection_error"):
+    if status in ("disabled", "connection_error", "forbidden"):
         result = types.CallToolResult(isError=True, content=[types.TextContent(type="text", text=message)])
+    session_id = request.headers.get("mcp-session-id")
+    session_tag = auth.digest(session_id)[:16] if session_id else None
     await asyncio.to_thread(journal.record, sql, name, arguments, result, started,
-                            journal.elapsed(start), connected, received, status, server.request_context.request.state.agent)
+                            journal.elapsed(start), connected, received, status, request.state.agent, session_tag)
     return result
 
 

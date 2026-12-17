@@ -653,7 +653,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
     { name = "httpx" },
     { name = "jinja2" },
-    { name = "mcp", specifier = ">=1.25,<2" },
+    { name = "mcp", specifier = ">=1.30,<2" },
     { name = "python-multipart" },
     { name = "tiktoken", specifier = ">=0.14.0" },
     { name = "tiktoken-offline", specifier = ">=0.1.1" },

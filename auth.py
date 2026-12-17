@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import json
 import os
 import secrets
 import sqlite3
@@ -8,7 +9,9 @@ from collections import deque
 from contextlib import closing
 from getpass import getpass
 
-from fastapi import Form, Request
+from fastapi import Form, Request, HTTPException
+from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
+from mcp.server.auth.provider import AccessToken
 from fastapi.responses import RedirectResponse, Response
 
 DB = os.getenv("HUB_DB", "hub.sqlite")
@@ -29,6 +32,8 @@ def setup():
         id INTEGER PRIMARY KEY, name TEXT, digest TEXT UNIQUE, suffix TEXT,
         created TEXT DEFAULT CURRENT_TIMESTAMP, revoked TEXT
     )""")
+    if "tools" not in {row[1] for row in sql("PRAGMA table_info(api_keys)")}:
+        sql("ALTER TABLE api_keys ADD COLUMN tools TEXT")
 
 
 def password_hash(password, salt):
@@ -57,9 +62,14 @@ def authenticated(request):
 def authorize_mcp(request):
     scheme, _, key = request.headers.get("authorization", "").partition(" ")
     if scheme.lower() == "bearer" and key.startswith("hub_"):
-        rows = sql("SELECT id, name FROM api_keys WHERE digest=? AND revoked IS NULL", (digest(key),))
+        rows = sql("SELECT id, name, tools FROM api_keys WHERE digest=? AND revoked IS NULL", (digest(key),))
         if rows:
-            request.state.agent = f"{rows[0][1]} (#{rows[0][0]})"
+            key_id, name, tools = rows[0]
+            request.state.agent = f"{name} (#{key_id})"
+            request.state.tools = None if tools is None else set(json.loads(tools))
+            request.scope["user"] = AuthenticatedUser(
+                AccessToken(token=key, client_id=str(key_id), scopes=[])
+            )
             return True
     return False
 
@@ -133,7 +143,7 @@ def install(app, templates):
         return response
 
     def key_page(request, token=None, error=""):
-        rows = sql("SELECT id,name,suffix,created,revoked FROM api_keys ORDER BY id DESC")
+        rows = sql("SELECT id,name,suffix,created,revoked,json_array_length(tools) FROM api_keys ORDER BY id DESC")
         return templates.TemplateResponse(request, "access.html", {
             "entries": rows, "token": token, "error": error
         })
@@ -143,13 +153,23 @@ def install(app, templates):
         return key_page(request)
 
     @app.post("/keys")
-    def create(request: Request, name: str = Form("")):
+    def create(request: Request, name: str = Form(""), full: bool = Form(False)):
         name = name.strip()
         if not 1 <= len(name) <= 60:
             return key_page(request, error="Укажите имя длиной до 60 символов")
         token = "hub_" + secrets.token_urlsafe(32)
-        sql("INSERT INTO api_keys(name,digest,suffix) VALUES (?,?,?)", (name, digest(token), token[-6:]))
+        sql("INSERT INTO api_keys(name,digest,suffix,tools) VALUES (?,?,?,?)",
+            (name, digest(token), token[-6:], None if full else "[]"))
         return key_page(request, token)
+
+    @app.post("/keys/{key_id}/access")
+    def update_access(key_id: int, full: bool = Form(False), tools: list[str] = Form(default=[])):
+        permissions = None if full else json.dumps(sorted(set(tools)))
+        updated = sql("UPDATE api_keys SET tools=? WHERE id=? AND revoked IS NULL RETURNING id",
+                      (permissions, key_id))
+        if not updated:
+            raise HTTPException(404)
+        return RedirectResponse("/keys", 303)
 
     @app.post("/keys/{key_id}/revoke")
     def revoke(key_id: int):

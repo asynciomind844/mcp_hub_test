@@ -64,12 +64,13 @@ async def exercise(base, password):
         assert "catalog__search" in (await web.get("/")).text
         assert (await web.post("/mcp")).status_code == 401
         assert (await web.post("/keys", headers={"Origin": "https://example.com"})).status_code == 403
-        created = await web.post("/keys", data={"name": "shop"})
+        created = await web.post("/keys", data={"name": "shop", "full": "true"})
         key = re.search(r'id="token">([^<]+)', created.text)[1]
         assert key not in (await web.get("/keys")).text
         async with httpx.AsyncClient(headers={"Authorization": "Bearer " + key}) as client:
             assert (await client.get(base + "/api/calls")).status_code == 401
             await exercise_agent(base, web, client)
+            await two_agents(base, web, client)
             assert (await web.post("/keys/1/revoke")).status_code == 303
             assert (await client.post(base + "/mcp")).status_code == 401
         old_cookie = web.cookies["hub_session"]
@@ -138,7 +139,7 @@ def test_usage_metadata():
     result = CallToolResult(content=[], _meta={"hub/usage": {"input_tokens": 40, "output_tokens": 8}})
     journal.record(lambda sql, values: writes.append(values), "demo__test",
                    {"text": "приватный текст"}, result, 0, 3, 1, 2, "ok")
-    assert writes[0][-3:-1] == (40, 8)
+    assert writes[0][9:11] == (40, 8)
     assert "приватный" not in str(writes)
 
 
@@ -192,12 +193,53 @@ def test_upstream_credentials(tmp_path, monkeypatch):
         expected = {"X-API-Key": token}
         assert web.post("/add", data=form).headers["location"] == "/"
         assert "remote__ping" in web.get("/").text
-        created = web.post("/keys", data={"name": "bot"})
+        created = web.post("/keys", data={"name": "bot", "full": "true"})
         agent_key = re.search(r'id="token">([^<]+)', created.text)[1]
-        response = web.post("/mcp", headers={"Authorization": "Bearer " + agent_key,
-                            "Accept": "application/json, text/event-stream"},
+        headers = {"Authorization": "Bearer " + agent_key, "Accept": "application/json, text/event-stream"}
+        init = web.post("/mcp", headers=headers, json={
+            "jsonrpc": "2.0", "id": 0, "method": "initialize",
+            "params": {"protocolVersion": "2025-03-26", "capabilities": {},
+                       "clientInfo": {"name": "test", "version": "1"}}})
+        headers["Mcp-Session-Id"] = init.headers["Mcp-Session-Id"]
+        web.post("/mcp", headers=headers, json={"jsonrpc": "2.0", "method": "notifications/initialized"})
+        response = web.post("/mcp", headers=headers,
                             json={"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                                   "params": {"name": "remote__ping", "arguments": {}}})
         assert "pong" in response.text
         assert token not in response.text
         assert token not in web.get("/api/calls").text
+
+async def two_agents(base, web, first):
+    created = await web.post("/keys", data={"name": "reader"})
+    key = re.search(r'id="token">([^<]+)', created.text)[1]
+    await web.post("/servers/payments/1")
+    async with (
+        httpx.AsyncClient(headers={"Authorization": "Bearer " + key}) as second,
+        streamable_http_client(base + "/mcp", http_client=first) as (r1, w1, id1),
+        streamable_http_client(base + "/mcp", http_client=second) as (r2, w2, id2),
+        ClientSession(r1, w1) as shop,
+        ClientSession(r2, w2) as reader,
+    ):
+        await asyncio.gather(shop.initialize(), reader.initialize())
+        assert id1() and id2() and id1() != id2()
+        assert (await reader.list_tools()).tools == []
+        stolen = await second.delete(base + "/mcp", headers={"Mcp-Session-Id": id1()})
+        assert stolen.status_code == 404
+        path = "/keys/2/access"
+        assert "catalog__search" in (await web.get(path)).text
+        await web.post(path, data={"tools": "catalog__search"})
+        assert [t.name for t in (await reader.list_tools()).tools] == ["catalog__search"]
+        assert "payments__create_invoice" in {t.name for t in (await shop.list_tools()).tools}
+        results = await asyncio.gather(shop.call_tool("catalog__search", {}),
+                                       reader.call_tool("catalog__search", {}))
+        assert all(not result.isError for result in results)
+        calls = (await web.get("/api/calls")).json()["calls"][:2]
+        assert len({c["session_tag"] for c in calls}) == 2
+        assert {c["agent"] for c in calls} == {"shop (#1)", "reader (#2)"}
+        assert (await reader.call_tool("payments__create_invoice", {"product_id": "mug"})).isError
+        assert (await web.get("/api/calls")).json()["calls"][0]["status"] == "forbidden"
+        await web.post(path, data={"tools": ["payments__create_invoice", "catalog__search"]})
+        assert not (await reader.call_tool("payments__create_invoice", {"product_id": "mug"})).isError
+        await web.post(path)
+        assert (await reader.call_tool("catalog__search", {})).isError
+        assert not (await shop.call_tool("catalog__search", {})).isError
