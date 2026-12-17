@@ -10,6 +10,7 @@ from fastapi import FastAPI, Form, Request
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 from mcp import ClientSession, types
+from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
@@ -25,6 +26,7 @@ from demo import catalog, payments
 BASE = "http://127.0.0.1:" + os.getenv("HUB_PORT", "8000")
 DEMOS = {"catalog": BASE + "/catalog/mcp", "payments": BASE + "/payments/mcp"}
 
+STDIO = upstream.stdio_profiles()
 server = Server("mcp-hub")
 manager = StreamableHTTPSessionManager(server, stateless=True, json_response=True)
 templates = Jinja2Templates(directory="templates")
@@ -59,6 +61,15 @@ app.router.routes.append(Route("/mcp", Endpoint()))
 
 @asynccontextmanager
 async def connect(url, credential=None):
+    if url.startswith("stdio://"):
+        profile = STDIO.get(url.removeprefix("stdio://"))
+        if profile is None or credential is not None:
+            raise ValueError("Недоступный профиль STDIO")
+        async with asyncio.timeout(30), stdio_client(profile) as (read, write):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                yield session
+        return
     if url not in DEMOS.values() and not upstream.allowed(url):
         raise ValueError("Запрещённый адрес")
     internal = url.partition("?")[0] in DEMOS.values()
@@ -147,15 +158,22 @@ async def dashboard(request: Request, error: str = ""):
     return templates.TemplateResponse(request, "index.html", {
         "servers": servers, "endpoint": BASE + "/mcp", "error": error,
         "available": os.getenv("HUB_URLS", "").split(), "restricted": "HUB_URLS" in os.environ,
-        "demos": DEMOS,
+        "demos": DEMOS, "profiles": sorted(STDIO),
     })
 
 
 @app.post("/add")
-async def add(name: str = Form(pattern="^[a-z][a-z0-9-]{0,23}$"), url: str = Form(),
+async def add(name: str = Form(pattern="^[a-z][a-z0-9-]{0,23}$"), url: str = Form(""),
+              transport: str = Form("http"), profile: str = Form(""),
               mode: str = Form("none"), api_key: str = Form(""), edit: bool = Form(False)):
     url = url.strip()
-    if name in DEMOS or not upstream.allowed(url):
+    if name in DEMOS:
+        return RedirectResponse("/?error=address", 303)
+    if transport == "stdio":
+        if profile not in STDIO or mode != "none" or api_key or url:
+            return RedirectResponse("/?error=profile", 303)
+        url = "stdio://" + profile
+    elif transport != "http" or not upstream.allowed(url):
         return RedirectResponse("/?error=address", 303)
     if edit:
         previous = sql("SELECT url,credential FROM servers WHERE name=?", (name,))
@@ -171,7 +189,8 @@ async def add(name: str = Form(pattern="^[a-z][a-z0-9-]{0,23}$"), url: str = For
         except (OSError, ValueError):
             return RedirectResponse("/?error=key", 303)
     if await discover(url, credential) is None:
-        return RedirectResponse("/?error=connection", 303)
+        error = "launch" if transport == "stdio" else "connection"
+        return RedirectResponse("/?error=" + error, 303)
     try:
         if edit:
             updated = sql("""UPDATE servers SET url=?,credential=?

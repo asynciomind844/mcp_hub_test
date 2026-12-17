@@ -1,8 +1,13 @@
+import json
 import os
+import re
+import sys
 from pathlib import Path
 
 import httpx
 from cryptography.fernet import Fernet
+
+from mcp.client.stdio import StdioServerParameters
 
 from auth import DB, sql
 
@@ -51,3 +56,21 @@ def headers(url, credential):
     if url != address:
         raise ValueError("Адрес ключа изменился")
     return {HEADERS[mode]: "Bearer " + key if mode == "bearer" else key}
+
+def stdio_profiles():
+    profiles = {
+        "clock": StdioServerParameters(
+            command=sys.executable, args=[str(Path(__file__).with_name("stdio_clock.py").absolute())]
+        )
+    }
+    config = json.loads(os.getenv("HUB_STDIO", "{}"))
+    if not isinstance(config, dict):
+        raise ValueError("HUB_STDIO должен быть JSON-объектом")
+    for name, argv in config.items():
+        if name in profiles or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", name):
+            raise ValueError("Недопустимое или занятое имя профиля в HUB_STDIO")
+        if (not isinstance(argv, list) or not argv or
+                not all(isinstance(arg, str) for arg in argv) or not argv[0].strip()):
+            raise ValueError(f"Для профиля {name} укажите команду и аргументы массивом строк")
+        profiles[name] = StdioServerParameters(command=argv[0], args=argv[1:])
+    return profiles

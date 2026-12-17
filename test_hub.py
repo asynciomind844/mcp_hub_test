@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import re
 import secrets
@@ -21,7 +22,20 @@ def test_hub(tmp_path, monkeypatch):
         sock.bind(("127.0.0.1", 0))
         port = str(sock.getsockname()[1])
     base = "http://127.0.0.1:" + port
-    env = dict(os.environ, HUB_PORT=port, HUB_DB=str(tmp_path / "test.sqlite"),
+    script = tmp_path / "process server.py"
+    script.write_text("""import os
+from mcp.server.fastmcp import FastMCP
+
+app = FastMCP("process")
+
+@app.tool()
+def identify() -> str:
+    return str(os.getpid())
+
+app.run(transport="stdio")
+""")
+    env = dict(os.environ, HUB_PORT=port,
+               HUB_STDIO=json.dumps({"process": [sys.executable, str(script)]}), HUB_DB=str(tmp_path / "test.sqlite"),
                HUB_URLS=base + "/catalog/mcp?copy=1")
     process = subprocess.Popen([sys.executable, "-m", "uvicorn", "hub:app", "--port", port], env=env)
     try:
@@ -98,6 +112,22 @@ async def exercise_agent(base, web, client):
             assert search["model_input"] is None
             assert "mug" not in str(log)
             assert (await web.get("/analytics")).status_code == 200
+
+            form = {"name": "local", "transport": "stdio", "profile": "unknown"}
+            assert "error=profile" in (await web.post("/add", data=form)).headers["location"]
+            form["profile"] = "process"
+            assert (await web.post("/add", data=form)).headers["location"] == "/"
+            assert "local__identify" in await names()
+            result = await agent.call_tool("local__identify", {})
+            assert not result.isError
+            pid = int(result.content[0].text)
+            if sys.platform == "linux":
+                assert not os.path.exists(f"/proc/{pid}")
+            latest = (await web.get("/api/calls")).json()["calls"][0]
+            assert latest["tool"] == "local__identify" and latest["status"] == "ok"
+            await web.post("/servers/local/0")
+            assert "local__identify" not in await names()
+            assert (await agent.call_tool("local__identify", {})).isError
 
 
 def test_usage_metadata():
