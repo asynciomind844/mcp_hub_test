@@ -1,12 +1,11 @@
 *
 !auth.py
-!connections.py
-!demo.py
 !hub.py
-!journal.py
-!stdio_clock.py
-!upstream.py
+!app/
+!app/**/*.py
 !templates/
-!templates/**
+!templates/*.html
+!templates/*.js
 !pyproject.toml
 !uv.lock
+**/__pycache__/

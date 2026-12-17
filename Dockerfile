@@ -6,7 +6,8 @@ RUN --mount=type=secret,id=ca,target=/run/secrets/ca \
     if [ -f /run/secrets/ca ]; then export PIP_CERT=/run/secrets/ca SSL_CERT_FILE=/run/secrets/ca; fi && \
     pip install --no-cache-dir uv==0.13.9 && uv sync --locked --no-dev --no-cache --no-install-project \
     && mkdir /data && chown 10001:10001 /data
-COPY --chmod=644 auth.py connections.py demo.py hub.py journal.py stdio_clock.py upstream.py ./
+COPY --chmod=644 auth.py hub.py ./
+COPY --chown=10001:10001 app/ app/
 COPY --chown=10001:10001 templates/ templates/
 USER 10001:10001
 EXPOSE 8000

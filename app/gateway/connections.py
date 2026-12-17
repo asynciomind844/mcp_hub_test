@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 import anyio
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 
-from auth import digest
+from app.security import digest
 
 
 class Connection:
@@ -20,7 +20,7 @@ class Connection:
             async with transport as session:
                 self.ready.set_result(session)
                 await self.stop.wait()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - relay transport errors to the waiting task
             if not self.ready.done():
                 self.ready.set_exception(exc)
 
@@ -53,8 +53,9 @@ class HubSessions(StreamableHTTPSessionManager):
             await self.disconnect(sid=session_id)
 
     async def disconnect(self, *, sid=None, name=None):
-        selected = [k for k in self.links if (sid is None or k[0] == sid)
-                    and (name is None or k[1] == name)]
+        selected = [
+            k for k in self.links if (sid is None or k[0] == sid) and (name is None or k[1] == name)
+        ]
         await asyncio.gather(*(self.links.pop(k).close() for k in selected))
 
     @asynccontextmanager

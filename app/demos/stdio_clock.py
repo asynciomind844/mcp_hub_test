@@ -1,5 +1,6 @@
 """Local MCP server for testing STDIO connections."""
-from datetime import datetime, timezone
+
+from datetime import UTC, datetime
 
 from mcp.server.fastmcp import FastMCP
 
@@ -9,7 +10,7 @@ clock = FastMCP("Clock")
 @clock.tool()
 def now() -> str:
     """Текущие дата и время в UTC."""
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 if __name__ == "__main__":
