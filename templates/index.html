@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MCP Hub · Серверы</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f6f7fb;color:#202338;font:15px system-ui,sans-serif}
+main,nav{width:min(980px,92%);margin:auto}
+header{background:white;border-bottom:1px solid #e3e5ee}
+nav,.row,summary,form{display:flex;align-items:center;gap:14px}
+nav{height:74px;font-size:21px;letter-spacing:-.7px}
+i{display:grid;place-items:center;background:#6346dc;color:white;width:36px;height:36px;border-radius:11px;font:bold 17px monospace}
+small,footer{color:#65697e;font-size:13px;letter-spacing:0}
+nav small,.push{margin-left:auto}
+main{padding:42px 0}
+h1{font-size:32px;letter-spacing:-1px;margin:0}
+button,input,select{font:inherit;border:1px solid #dedfeb;border-radius:9px;padding:10px 15px;background:white;color:inherit;max-width:100%}
+button{cursor:pointer;font-size:14px;font-weight:550}
+button:hover{filter:brightness(.94)}
+.primary{background:#6346dc;color:white;border-color:transparent}
+section,details,dialog{background:white;border:1px solid #e1e3ee;border-radius:16px;padding:22px;margin:16px 0}
+section.row{background:#24243e;color:white;margin:28px 0 38px;flex-wrap:wrap}
+section small{color:#c4c0de;display:block;margin-bottom:8px}
+code{overflow-wrap:anywhere;font-size:14px}
+summary{cursor:pointer;flex-wrap:wrap}
+summary b{font-size:18px;display:block;margin-bottom:5px}
+summary i{background:#eeebff;color:#6045cc;width:46px;height:46px}
+span{background:#eef0f6;color:#65697e;padding:6px 11px;border-radius:16px;font-size:13px}
+.on{background:#def7ee;color:#08734e}
+p{border-top:1px solid #eeeef6;padding-top:18px;margin:18px 0 0;color:#575c74;line-height:1.6}
+p code{color:#6045cc}
+dialog{margin:auto;width:min(430px,94%)}
+dialog::backdrop{background:#15152870}
+dialog form{align-items:stretch;flex-direction:column}
+footer{margin-top:24px}
+@media(max-width:620px){summary .push{margin-left:0}summary small{overflow-wrap:anywhere}h1{font-size:24px}details{padding:15px}summary div{width:72%}}
+</style>
+<header><nav><i>&lt;/&gt;</i><b>MCP Hub</b><small>Локальный стенд</small></nav></header>
+<main>
+<section class="row"><div><small>Адрес для агента · Streamable HTTP</small><code id="endpoint">{{ endpoint }}</code></div>
+<button class="push" onclick="navigator.clipboard.writeText(document.querySelector('#endpoint').textContent).then(()=>this.textContent='Скопировано')">Копировать</button></section>
+<div class="row"><h1>Серверы</h1><button class="push primary" onclick="document.querySelector('dialog').showModal()">＋ Добавить сервер</button></div>
+{% if error %}<p role="alert">{{ 'Имя или адрес уже заняты' if error == 'duplicate' else 'Проверьте доступность и разрешённые адреса сервера' }}</p>{% endif %}
+{% for name,url,enabled,tools in servers %}
+<details open>
+<summary><i>{{ name[:2]|upper }}</i><div><b>{{ name }}</b><small>{{ url }}</small></div>
+<span class="push {{ 'on' if enabled and tools is not none }}">{{ 'Отключён' if not enabled else 'Недоступен' if tools is none else '● Онлайн' }}</span>
+<form method="post" action="/servers/{{ name }}/{{ 0 if enabled else 1 }}"><button>{{ 'Отключить' if enabled else 'Включить' }}</button></form>
+</summary>
+{% for tool in tools or [] %}<p><code>{{ name }}__{{ tool.name }}</code><br>{{ tool.description or '' }}</p>{% endfor %}
+</details>
+{% endfor %}
+<footer>Статус на момент загрузки страницы · <a href="/">Проверить снова</a></footer>
+<dialog>
+<h2>Добавить сервер</h2>
+<form method="post" action="/add">
+<input name="name" required placeholder="Имя, например stock" pattern="[a-z][a-z0-9\-]{0,23}">
+<input name="url" required type="url" list="addresses" placeholder="https://example.org/mcp">
+<datalist id="addresses">{% for url in available %}<option value="{{ url }}">{% endfor %}</datalist>
+<small>Доступны адреса из HUB_URLS. {% if not available %}Все разрешённые адреса уже подключены.{% endif %}</small>
+<button class="primary">Проверить и добавить</button>
+<button type="button" onclick="this.closest('dialog').close()">Отмена</button>
+</form>
+</dialog>
+</main>
+</html>
