@@ -98,7 +98,7 @@ async def guard(request: Request, call_next):
     return response
 
 
-def install(app, templates):
+def install(app, templates, manager):
     app.middleware("http")(guard)
     attempts = deque()
 
@@ -145,15 +145,16 @@ def install(app, templates):
     def key_page(request, token=None, error=""):
         rows = sql("SELECT id,name,suffix,created,revoked,json_array_length(tools) FROM api_keys ORDER BY id DESC")
         return templates.TemplateResponse(request, "access.html", {
+            "sessions": [(owner, tag) for _, owner, tag in manager.active()],
             "entries": rows, "token": token, "error": error
         })
 
     @app.get("/keys")
-    def keys(request: Request):
+    async def keys(request: Request):
         return key_page(request)
 
     @app.post("/keys")
-    def create(request: Request, name: str = Form(""), full: bool = Form(False)):
+    async def create(request: Request, name: str = Form(""), full: bool = Form(False)):
         name = name.strip()
         if not 1 <= len(name) <= 60:
             return key_page(request, error="Укажите имя длиной до 60 символов")
@@ -171,9 +172,15 @@ def install(app, templates):
             raise HTTPException(404)
         return RedirectResponse("/keys", 303)
 
+    @app.post("/sessions/{tag}/close")
+    async def close_session(tag: str):
+        await manager.end(tag=tag)
+        return RedirectResponse("/keys", 303)
+
     @app.post("/keys/{key_id}/revoke")
-    def revoke(key_id: int):
+    async def revoke(key_id: int):
         sql("UPDATE api_keys SET revoked=CURRENT_TIMESTAMP WHERE id=? AND revoked IS NULL", (key_id,))
+        await manager.end(key_id=key_id)
         return RedirectResponse("/keys", 303)
 
 

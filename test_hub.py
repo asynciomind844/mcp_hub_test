@@ -122,11 +122,13 @@ async def exercise_agent(base, web, client):
             result = await agent.call_tool("local__identify", {})
             assert not result.isError
             pid = int(result.content[0].text)
-            if sys.platform == "linux":
-                assert not os.path.exists(f"/proc/{pid}")
+            again = await agent.call_tool("local__identify", {})
+            assert int(again.content[0].text) == pid
             latest = (await web.get("/api/calls")).json()["calls"][0]
             assert latest["tool"] == "local__identify" and latest["status"] == "ok"
             await web.post("/servers/local/0")
+            if sys.platform == "linux":
+                assert not os.path.exists(f"/proc/{pid}")
             assert "local__identify" not in await names()
             assert (await agent.call_tool("local__identify", {})).isError
 
@@ -243,3 +245,14 @@ async def two_agents(base, web, first):
         await web.post(path)
         assert (await reader.call_tool("catalog__search", {})).isError
         assert not (await shop.call_tool("catalog__search", {})).isError
+
+        await web.post("/servers/local/1")
+        await web.post(path, data={"tools": "local__identify"})
+        first_pid = (await shop.call_tool("local__identify", {})).content[0].text
+        second_pid = (await reader.call_tool("local__identify", {})).content[0].text
+        assert first_pid.isdigit() and second_pid.isdigit() and first_pid != second_pid
+        tag = (await web.get("/api/calls")).json()["calls"][0]["session_tag"]
+        assert tag in (await web.get("/keys")).text
+        assert (await web.post(f"/sessions/{tag}/close")).status_code == 303
+        assert tag not in (await web.get("/keys")).text
+        assert (await shop.call_tool("local__identify", {})).content[0].text == first_pid

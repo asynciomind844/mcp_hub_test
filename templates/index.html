@@ -80,7 +80,7 @@ fieldset:not([hidden]){display:grid;gap:14px}
 <option value="">Выберите профиль</option>
 {% for profile in profiles %}<option value="{{ profile }}">{{ profile }}{{ ' · время UTC' if profile == 'clock' else '' }}</option>{% endfor %}
 </select></label>
-<small>Хаб запускает процесс на своей машине для каждой операции. Дополнительные профили задаются в HUB_STDIO.</small>
+<small>Для каждой сессии агента хаб запускает отдельный процесс. Дополнительные профили задаются в HUB_STDIO.</small>
 </fieldset>
 <fieldset id="remote">
 <label>Адрес MCP<input name="url" required type="url" list="addresses" placeholder="https://example.org/mcp"></label>

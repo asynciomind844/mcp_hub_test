@@ -54,7 +54,7 @@ fieldset:disabled{opacity:.5}
 </form>
 {% else %}
 <p>Задайте пароль администратора в терминале из папки проекта.</p>
-<code>uv run python auth.py</code>
+<code>uv run python auth.py</code><p>Для Docker Compose</p><code>docker compose exec hub python auth.py</code>
 <p><a class="active" href="/login">Я задал пароль →</a></p>
 {% endif %}
 </section>
@@ -98,6 +98,12 @@ fieldset:disabled{opacity:.5}
 {% if revoked %}<small class="push">Отозван {{ revoked }} UTC</small>
 {% else %}<form class="push" method="post" action="/keys/{{ id }}/revoke" onsubmit="return confirm('Отозвать ключ №{{ id }}? Агент потеряет доступ.')">
 <a class="active" href="/keys/{{ id }}/access">Права · {{ 'Полный доступ' if count is none else count|string + ' инстр.' }}</a><button class="error">Отозвать</button></form>{% endif %}
+{% for owner,tag in sessions if owner == id %}
+<form class="permission" method="post" action="/sessions/{{ tag }}/close">
+<small>Сессия <code>{{ tag }}</code></small>
+<button class="push">Завершить</button>
+</form>
+{% endfor %}
 </section>
 {% endfor %}
 {% endif %}

@@ -14,7 +14,7 @@ from mcp import ClientSession, types
 from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server import Server
-from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+from connections import HubSessions
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.routing import Route
 
@@ -29,7 +29,7 @@ DEMOS = {"catalog": BASE + "/catalog/mcp", "payments": BASE + "/payments/mcp"}
 
 STDIO = upstream.stdio_profiles()
 server = Server("mcp-hub")
-manager = StreamableHTTPSessionManager(server, stateless=False, json_response=True, session_idle_timeout=1800)
+manager = HubSessions(server)
 templates = Jinja2Templates(directory="templates")
 
 
@@ -46,8 +46,8 @@ async def lifespan(app):
 
 
 app = FastAPI(lifespan=lifespan)
-auth.install(app, templates)
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
+auth.install(app, templates, manager)
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=os.getenv("HUB_HOSTS", "localhost,127.0.0.1").split(","))
 app.mount("/catalog", catalog.streamable_http_app())
 app.mount("/payments", payments.streamable_http_app())
 
@@ -66,7 +66,7 @@ async def connect(url, credential=None):
         profile = STDIO.get(url.removeprefix("stdio://"))
         if profile is None or credential is not None:
             raise ValueError("Недоступный профиль STDIO")
-        async with asyncio.timeout(30), stdio_client(profile) as (read, write):
+        async with stdio_client(profile) as (read, write):
             async with ClientSession(read, write) as session:
                 await session.initialize()
                 yield session
@@ -77,7 +77,7 @@ async def connect(url, credential=None):
     if internal and credential:
         raise ValueError("Демосервер использует внутренний ключ")
     headers = {"Authorization": auth.INTERNAL} if internal else upstream.headers(url, credential)
-    async with asyncio.timeout(6), httpx.AsyncClient(
+    async with httpx.AsyncClient(
         follow_redirects=False, headers=headers, trust_env=not internal
     ) as client:
         async with streamable_http_client(url, http_client=client) as (read, write, _):
@@ -86,9 +86,11 @@ async def connect(url, credential=None):
                 yield session
 
 
-async def discover(url, credential=None):
+async def discover(url, credential=None, *, sid=None, name=None):
+    transport = (manager.connection(sid, name, lambda: connect(url, credential))
+                 if sid else connect(url, credential))
     try:
-        async with connect(url, credential) as session:
+        async with asyncio.timeout(30 if url.startswith("stdio://") else 6), transport as session:
             page = await session.list_tools()
             tools = page.tools
             while page.nextCursor:
@@ -99,12 +101,12 @@ async def discover(url, credential=None):
         return None
 
 
-async def inventory(allowed=None):
+async def inventory(allowed=None, sid=None):
     rows = sql("SELECT name, url, credential FROM servers WHERE enabled")
     if allowed is not None:
         prefixes = {tool.partition("__")[0] for tool in allowed}
         rows = [row for row in rows if row[0] in prefixes]
-    groups = await asyncio.gather(*(discover(url, key) for _, url, key in rows))
+    groups = await asyncio.gather(*(discover(url, key, sid=sid, name=name) for name, url, key in rows))
     return [
         tool.model_copy(update={"name": f"{name}__{tool.name}"})
         for (name, _, _), group in zip(rows, groups)
@@ -115,7 +117,8 @@ async def inventory(allowed=None):
 
 @server.list_tools()
 async def list_tools():
-    return await inventory(server.request_context.request.state.tools)
+    request = server.request_context.request
+    return await inventory(request.state.tools, request.headers.get("mcp-session-id"))
 
 
 @app.get("/keys/{key_id}/access")
@@ -150,7 +153,10 @@ async def call_tool(name, arguments):
         message = "У агента нет доступа к инструменту"
     elif rows and tool:
         try:
-            async with connect(*rows[0]) as session:
+            sid = request.headers.get("mcp-session-id")
+            async with asyncio.timeout(30), manager.connection(
+                sid, prefix, lambda: connect(*rows[0])
+            ) as session:
                 connected = journal.elapsed(start)
                 result = await session.call_tool(tool, arguments)
                 received = journal.elapsed(start)
@@ -188,7 +194,7 @@ async def dashboard(request: Request, error: str = ""):
     servers = [(name, url, enabled, next(active) if enabled else [], bool(key))
                for name, url, enabled, key in rows]
     return templates.TemplateResponse(request, "index.html", {
-        "servers": servers, "endpoint": BASE + "/mcp", "error": error,
+        "servers": servers, "endpoint": str(request.base_url) + "mcp", "error": error,
         "available": os.getenv("HUB_URLS", "").split(), "restricted": "HUB_URLS" in os.environ,
         "demos": DEMOS, "profiles": sorted(STDIO),
     })
@@ -230,6 +236,7 @@ async def add(name: str = Form(pattern="^[a-z][a-z0-9-]{0,23}$"), url: str = For
                           (url, credential, name, *previous[0]))
             if not updated:
                 return RedirectResponse("/?error=conflict", 303)
+            await manager.disconnect(name=name)
         else:
             sql("INSERT INTO servers(name,url,enabled,credential) VALUES (?, ?, 1, ?)",
                 (name, url, credential))
@@ -241,4 +248,6 @@ async def add(name: str = Form(pattern="^[a-z][a-z0-9-]{0,23}$"), url: str = For
 @app.post("/servers/{name}/{enabled}")
 async def switch(name: str, enabled: bool):
     sql("UPDATE servers SET enabled=? WHERE name=?", (enabled, name))
+    if not enabled:
+        await manager.disconnect(name=name)
     return RedirectResponse("/", 303)
