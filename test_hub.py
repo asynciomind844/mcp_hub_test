@@ -55,3 +55,27 @@ async def exercise(base):
             assert "error=connection" in blocked.headers["location"]
             await web.post("/add", data={"name": "copy", "url": base + "/catalog/mcp?copy=1"})
             assert await names() == {"catalog__search", "copy__search"}
+
+            log = (await web.get("/api/calls")).json()
+            assert not log["limited"]
+            denied, payment, search = log["calls"]
+            assert denied["status"] == "disabled"
+            assert payment["tool"] == "payments__create_invoice"
+            assert payment["status"] == search["status"] == "ok"
+            assert 0 <= search["connected"] <= search["received"] <= search["duration"]
+            assert search["request_tokens"] > 0 and search["response_tokens"] > 0
+            assert search["model_input"] is None
+            assert "mug" not in str(log)
+            assert (await web.get("/analytics")).status_code == 200
+
+
+def test_usage_metadata():
+    import journal
+    from mcp.types import CallToolResult
+
+    writes = []
+    result = CallToolResult(content=[], _meta={"hub/usage": {"input_tokens": 40, "output_tokens": 8}})
+    journal.record(lambda sql, values: writes.append(values), "demo__test",
+                   {"text": "приватный текст"}, result, 0, 3, 1, 2, "ok")
+    assert writes[0][-3:-1] == (40, 8)
+    assert "приватный" not in str(writes)

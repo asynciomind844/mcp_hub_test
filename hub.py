@@ -1,6 +1,8 @@
 import asyncio
 import os
 import sqlite3
+import time
+import journal
 from contextlib import asynccontextmanager, closing
 
 import httpx
@@ -33,6 +35,7 @@ def sql(statement, args=()):
 @asynccontextmanager
 async def lifespan(app):
     sql("CREATE TABLE IF NOT EXISTS servers(name TEXT PRIMARY KEY, url TEXT UNIQUE, enabled INTEGER)")
+    journal.setup(sql)
     for name, url in DEMOS.items():
         sql("INSERT OR IGNORE INTO servers VALUES (?, ?, ?)", (name, url, name == "catalog"))
     async with manager.run(), catalog.session_manager.run(), payments.session_manager.run():
@@ -99,17 +102,41 @@ async def list_tools():
 
 @server.call_tool(validate_input=False)
 async def call_tool(name, arguments):
+    started = time.time_ns() // 1_000_000
+    start = time.perf_counter()
+    connected = received = None
     prefix, _, tool = name.partition("__")
     rows = sql("SELECT url FROM servers WHERE enabled AND name=?", (prefix,))
+    status = "disabled"
+    message = "Инструмент недоступен"
     if rows and tool:
         try:
             async with connect(rows[0][0]) as session:
-                return await session.call_tool(tool, arguments)
+                connected = journal.elapsed(start)
+                result = await session.call_tool(tool, arguments)
+                received = journal.elapsed(start)
+            status = "tool_error" if result.isError else "ok"
         except Exception:
+            status = "connection_error"
             message = "Ошибка соединения с MCP-сервером"
-    else:
-        message = "Инструмент недоступен"
-    return types.CallToolResult(isError=True, content=[types.TextContent(type="text", text=message)])
+    if status in ("disabled", "connection_error"):
+        result = types.CallToolResult(isError=True, content=[types.TextContent(type="text", text=message)])
+    await asyncio.to_thread(journal.record, sql, name, arguments, result, started,
+                            journal.elapsed(start), connected, received, status)
+    return result
+
+
+@app.get("/analytics")
+async def analytics(request: Request):
+    return templates.TemplateResponse(request, "analytics.html")
+
+
+@app.get("/api/calls")
+def calls():
+    with closing(sqlite3.connect(DB)) as db:
+        db.row_factory = sqlite3.Row
+        rows = db.execute("SELECT * FROM calls ORDER BY started DESC, rowid DESC LIMIT 5001").fetchall()
+        return {"calls": [dict(row) for row in rows[:5000]], "limited": len(rows) > 5000}
 
 
 @app.get("/")

@@ -2,7 +2,16 @@
 name = "mcp-hub"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = ["fastapi>=0.115", "mcp>=1.25,<2", "uvicorn", "jinja2", "python-multipart", "httpx"]
+dependencies = [
+    "fastapi>=0.115",
+    "mcp>=1.25,<2",
+    "uvicorn",
+    "jinja2",
+    "python-multipart",
+    "httpx",
+    "tiktoken>=0.14.0",
+    "tiktoken-offline>=0.1.1",
+]
 
 [dependency-groups]
 dev = ["pytest"]

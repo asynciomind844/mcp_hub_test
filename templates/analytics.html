@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Аналитика · MCP Hub</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#0b0e13;--panel:#12171f;--line:#252c37;--muted:#99a5b6;--mint:#54e2ce;--blue:#918bff;--red:#ff8494}
+body{margin:0;background:var(--bg);color:#edf2fa;font:14px/1.5 system-ui,sans-serif}
+main,nav{width:min(1440px,94%);margin:auto}
+header{border-bottom:1px solid var(--line);background:#10141b}
+nav,.flex,.legend,.item,.controls{display:flex;align-items:center;gap:14px}
+nav{height:68px;gap:28px}
+nav b{display:flex;align-items:center;gap:10px;font-size:19px;margin-right:15px}
+.logo{display:flex;gap:3px;align-items:center;transform:skew(-16deg)}
+.logo i{height:18px;width:6px;border-radius:2px;background:var(--mint)}
+.logo i:nth-child(2){height:29px}
+nav a{color:var(--muted);text-decoration:none;padding:22px 0}
+nav a.active{color:var(--mint);border-bottom:2px solid}
+main{padding:30px 0 60px}
+h1,h2,p{margin:0}
+h1{font-size:29px;letter-spacing:-.8px}
+h2{font-size:16px;font-weight:600}
+.push{margin-left:auto}
+small,.muted,.legend,footer{font-size:13px;color:var(--muted)}
+button,input,select{background:#171d27;border:1px solid #303947;color:inherit;font:inherit;border-radius:8px;padding:8px 12px;min-width:0}
+button,select,tbody tr{cursor:pointer}
+button:hover,a:hover,tbody tr:hover{color:var(--mint)}
+button:focus-visible,tr:focus-visible{outline:2px solid var(--mint)}
+.grid{display:grid;gap:16px;margin-top:18px;grid-template-columns:repeat(4,1fr)}
+section,aside{border-radius:14px;border:1px solid var(--line);background:var(--panel);padding:20px;min-width:0}
+.stats strong{display:block;font-size:30px;font-weight:600;letter-spacing:-1px;margin:6px 0}
+.stats .flex{color:#bdc7d6}
+.stats svg{width:20px;height:20px;stroke:var(--mint);stroke-width:1.6;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.stats section:nth-child(2) svg{stroke:var(--blue)}
+.stats section:last-child svg{stroke:var(--red)}
+.charts,.lower{grid-template-columns:minmax(0,2fr) minmax(330px,1fr)}
+.legend{gap:12px;flex-wrap:wrap}
+.dot:before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--color,var(--mint));margin-right:6px}
+.out{--color:var(--blue)}
+.bad{color:var(--red);--color:var(--red)}
+.good{color:var(--mint)}
+#plot{display:flex;height:154px;gap:5px;margin:18px 0 7px;background:repeating-linear-gradient(to top,var(--line) 0 1px,transparent 1px 25%);align-items:end}
+#plot button{border:0;background:none;display:flex;flex-direction:column;justify-content:end;padding:0;flex:1;height:100%;border-radius:0}
+#plot button:hover{background:#ffffff10}
+#plot i{width:100%;background:var(--mint)}
+#plot i:first-child{background:var(--blue);border-radius:4px 4px 0 0}
+#ranking{max-height:206px;overflow:auto}
+.item{margin:16px 0 6px;gap:8px}
+code,.mono,pre{font:13px/1.6 ui-monospace,monospace;overflow-wrap:anywhere}
+.track{height:7px;background:#252e3c;border-radius:5px;overflow:hidden}
+.track i{display:block;height:100%;background:var(--mint);border-radius:5px}
+.controls{flex-wrap:wrap;gap:10px;margin-bottom:16px}
+.controls input{width:190px}
+.scroll{overflow:auto}
+table{width:100%;border-collapse:collapse;white-space:nowrap;font-variant-numeric:tabular-nums;font-size:13px}
+td,th{padding:13px 10px;text-align:right;border-bottom:1px solid var(--line)}
+th{font-weight:500;color:var(--muted);background:#171d27}
+td:nth-child(-n+2),th:nth-child(-n+2){text-align:left}
+tr.selected{background:#173032;box-shadow:inset 3px 0 var(--mint)}
+footer{margin-top:16px}
+aside .flex{margin-bottom:14px}
+aside .item{justify-content:space-between}
+aside hr{border:0;border-top:1px solid var(--line);margin:18px 0}
+pre{white-space:pre-wrap;background:var(--bg);padding:12px;border-radius:8px}
+summary{cursor:pointer;margin-top:18px;color:var(--mint)}
+.empty{padding:36px 0;color:var(--muted);text-align:center;width:100%;align-self:center}
+[hidden]{display:none}
+@media(max-width:1050px){.lower{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:760px){.charts{grid-template-columns:1fr}.flex,nav{flex-wrap:wrap;gap:8px}nav{justify-content:space-between}nav b{margin:0}nav small{display:none}section,aside{padding:14px}.grid{gap:9px}.stats strong{font-size:24px}.stats svg{display:none}.push{margin-left:auto}.controls h2{width:100%}.controls input{margin:0;flex:1}.legend{margin:0}h1{width:100%}#plot{gap:2px}}
+nav{font-size:15px;letter-spacing:normal;gap:15px;flex-wrap:wrap;height:auto;min-height:70px}
+nav form{margin:0 0 0 auto}
+nav a{text-decoration:none}
+@media(max-width:600px){nav{gap:8px;font-size:13px}nav button{padding:5px}nav b{margin:0}}
+</style>
+<header><nav><b><span class="logo" role="img" aria-label="MCP Hub"><i></i><i></i><i></i></span></b><a href="/">Серверы</a><a class="active" href="/analytics">Аналитика</a><small class="push" id="update"></small></nav></header>
+<main>
+<div class="flex"><h1>Аналитика вызовов</h1>
+<select id="period" class="push" aria-label="Период"><option value="1">За час</option><option value="24" selected>За сутки</option><option value="168">За неделю</option><option value="0">Всё время</option></select>
+<button id="refresh">↻ Обновить</button></div>
+<p id="notice" class="bad" role="alert"></p>
+<div class="grid stats">
+{% for label,path in [('Вызовы','M2 12h5l3-9 4 18 3-9h5'),('Токены MCP ≈','M12 2 2 7l10 5 10-5z M2 12l10 5 10-5 M2 17l10 5 10-5'),('Среднее время','M12 7v5l4 2 M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0'),('Ошибки','M12 8v5m0 3v.2 M12 2 1 21h22z')] %}
+<section><div class="flex">{{ label }}<svg viewBox="0 0 24 24" class="push"><path d="{{ path }}"/></svg></div><strong>—</strong><small></small></section>
+{% endfor %}
+</div>
+<p id="usage" class="muted"></p>
+<div class="grid charts">
+<section><div class="flex"><h2>Токены по вызовам</h2><div class="legend push"><span class="dot">Запрос</span><span class="dot out">Ответ</span></div></div>
+<div id="plot"></div><div class="flex muted" id="axis"></div></section>
+<section><h2>Расход по инструментам</h2><div id="ranking"></div></section>
+</div>
+<div class="grid lower">
+<section><div class="controls"><h2>Журнал вызовов</h2><input class="push" type="search" id="search" placeholder="Поиск по имени или ID" aria-label="Поиск по имени или ID">
+<select id="status" aria-label="Статус"><option value="">Все статусы</option><option value="ok">Успешные</option><option value="error">Ошибки</option></select></div>
+<div class="scroll"><table><thead><tr><th>Время</th><th>Инструмент</th><th>Статус</th><th>Время, мс</th><th>Запрос ≈</th><th>Ответ ≈</th></tr></thead><tbody></tbody></table></div>
+<footer class="flex"><span id="count"></span><button class="push" id="prev">Назад</button><button id="next">Далее</button></footer>
+</section>
+<aside><h2>Детали вызова</h2><div id="detail"></div></aside>
+</div>
+<footer>≈ Токены JSON аргументов и результата по cl100k_base. Расход модели учитывается отдельно по данным сервера.</footer>
+</main>
+<script>
+{% include 'analytics.js' %}
+</script>
+</html>

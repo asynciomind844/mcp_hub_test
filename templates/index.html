@@ -35,8 +35,12 @@ dialog::backdrop{background:#15152870}
 dialog form{align-items:stretch;flex-direction:column}
 footer{margin-top:24px}
 @media(max-width:620px){summary .push{margin-left:0}summary small{overflow-wrap:anywhere}h1{font-size:24px}details{padding:15px}summary div{width:72%}}
+nav{font-size:15px;letter-spacing:normal;gap:15px;flex-wrap:wrap;height:auto;min-height:70px}
+nav form{margin:0 0 0 auto}
+nav a{text-decoration:none}
+@media(max-width:600px){nav{gap:8px;font-size:13px}nav button{padding:5px}nav b{margin:0}}
 </style>
-<header><nav><i>&lt;/&gt;</i><b>MCP Hub</b><small>Локальный стенд</small></nav></header>
+<header><nav><i role="img" aria-label="MCP Hub">&lt;/&gt;</i><a href="/analytics">Аналитика</a></nav></header>
 <main>
 <section class="row"><div><small>Адрес для агента · Streamable HTTP</small><code id="endpoint">{{ endpoint }}</code></div>
 <button class="push" onclick="navigator.clipboard.writeText(document.querySelector('#endpoint').textContent).then(()=>this.textContent='Скопировано')">Копировать</button></section>
