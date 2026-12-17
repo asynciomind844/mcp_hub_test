@@ -39,33 +39,78 @@ nav{font-size:15px;letter-spacing:normal;gap:15px;flex-wrap:wrap;height:auto;min
 nav form{margin:0 0 0 auto}
 nav a{text-decoration:none}
 @media(max-width:600px){nav{gap:8px;font-size:13px}nav button{padding:5px}nav b{margin:0}}
+.settings{margin-top:16px}
+dialog label{font-weight:550}
+dialog input,dialog select{width:100%;margin-top:5px;font-weight:400}
+summary small{overflow-wrap:anywhere}
 </style>
 <header><nav><i role="img" aria-label="MCP Hub">&lt;/&gt;</i><a href="/analytics">Аналитика</a><a href="/keys">API-ключи</a><form method="post" action="/logout"><button>Выйти</button></form></nav></header>
 <main>
 <section class="row"><div><small>Адрес для агента · Streamable HTTP</small><code id="endpoint">{{ endpoint }}</code></div>
 <button class="push" onclick="navigator.clipboard.writeText(document.querySelector('#endpoint').textContent).then(()=>this.textContent='Скопировано')">Копировать</button></section>
-<div class="row"><h1>Серверы</h1><button class="push primary" onclick="document.querySelector('dialog').showModal()">＋ Добавить сервер</button></div>
-{% if error %}<p role="alert">{{ 'Имя или адрес уже заняты' if error == 'duplicate' else 'Проверьте доступность и разрешённые адреса сервера' }}</p>{% endif %}
-{% for name,url,enabled,tools in servers %}
+<div class="row"><h1>Серверы</h1><button class="push primary" onclick="configure()">＋ Добавить сервер</button></div>
+{% if error %}<p role="alert">{{ {'duplicate':'Имя или адрес уже заняты', 'address':'Проверьте имя и разрешённые адреса', 'key':'Проверьте ключ и файл шифрования. Для нового адреса выберите авторизацию заново.', 'conflict':'Настройки изменились. Повторите попытку.'}.get(error, 'Не удалось получить инструменты. Проверьте адрес, способ авторизации и ключ.') }}</p>{% endif %}
+{% for name,url,enabled,tools,secured in servers %}
 <details open>
 <summary><i>{{ name[:2]|upper }}</i><div><b>{{ name }}</b><small>{{ url }}</small></div>
 <span class="push {{ 'on' if enabled and tools is not none }}">{{ 'Отключён' if not enabled else 'Недоступен' if tools is none else '● Онлайн' }}</span>
 <form method="post" action="/servers/{{ name }}/{{ 0 if enabled else 1 }}"><button>{{ 'Отключить' if enabled else 'Включить' }}</button></form>
 </summary>
+{% if name not in demos %}
+<div class="row settings"><small>{{ 'Ключ сохранён' if secured else 'Без авторизации' }}</small>
+<button data-name="{{ name }}" data-url="{{ url }}" data-secured="{{ secured|int }}" onclick="configure(this.dataset)">Настроить</button></div>
+{% endif %}
 {% for tool in tools or [] %}<p><code>{{ name }}__{{ tool.name }}</code><br>{{ tool.description or '' }}</p>{% endfor %}
 </details>
 {% endfor %}
 <footer>Статус на момент загрузки страницы · <a href="/">Проверить снова</a></footer>
-<dialog>
-<h2>Добавить сервер</h2>
-<form method="post" action="/add">
-<input name="name" required placeholder="Имя, например stock" pattern="[a-z][a-z0-9\-]{0,23}">
-<input name="url" required type="url" list="addresses" placeholder="https://example.org/mcp">
+<dialog aria-labelledby="heading">
+<h2 id="heading">Добавить сервер</h2>
+<form method="post" action="/add" id="connection">
+<input type="hidden" name="edit" value="false">
+<label>Имя сервера<input name="name" required placeholder="stock" pattern="[a-z][a-z0-9\-]{0,23}"></label>
+<label>Адрес MCP · Streamable HTTP<input name="url" required type="url" list="addresses" placeholder="https://example.org/mcp"></label>
 <datalist id="addresses">{% for url in available %}<option value="{{ url }}">{% endfor %}</datalist>
-<small>Доступны адреса из HUB_URLS. {% if not available %}Все разрешённые адреса уже подключены.{% endif %}</small>
-<button class="primary">Проверить и добавить</button>
+<small>{{ 'Разрешены только адреса из HUB_URLS.' if restricted else 'Для внешних серверов используйте HTTPS. Локально доступен HTTP.' }}</small>
+<label>Авторизация<select name="mode">
+<option value="none">Без авторизации</option>
+<option value="bearer">Bearer Token</option>
+<option value="api_key">X-API-Key</option>
+<option value="keep" hidden>Оставить текущий ключ</option>
+</select></label>
+<label id="secret" hidden>API-ключ<input name="api_key" type="password" maxlength="4096" autocomplete="new-password" placeholder="Только значение ключа"></label>
+<button class="primary">Проверить и сохранить</button>
 <button type="button" onclick="this.closest('dialog').close()">Отмена</button>
 </form>
 </dialog>
+<script>
+const dialog = document.querySelector('dialog')
+const fields = document.querySelector('#connection').elements
+const keep = fields.mode.querySelector('[value=keep]')
+function updateMode() {
+    const required = ['bearer','api_key'].includes(fields.mode.value)
+    document.querySelector('#secret').hidden = !required
+    fields.api_key.disabled = !required
+    fields.api_key.required = required
+}
+function configure(server) {
+    document.querySelector('#heading').textContent = server ? 'Настроить сервер' : 'Добавить сервер'
+    fields.edit.value = Boolean(server)
+    fields.name.value = server?.name || ''
+    fields.name.readOnly = Boolean(server)
+    fields.url.value = server?.url || ''
+    keep.hidden = server?.secured !== '1'
+    fields.mode.value = keep.hidden ? 'none' : 'keep'
+    fields.url.oninput = () => {
+        if (fields.mode.value === 'keep') fields.mode.value = 'bearer'
+        keep.hidden = true
+        updateMode()
+    }
+    updateMode()
+    dialog.showModal()
+}
+fields.mode.onchange = updateMode
+dialog.onclose = () => { fields.api_key.value = '' }
+</script>
 </main>
 </html>

@@ -82,7 +82,7 @@ async def exercise_agent(base, web, client):
             await web.post("/servers/payments/0")
             assert (await agent.call_tool("payments__create_invoice", {"product_id": "mug"})).isError
             blocked = await web.post("/add", data={"name": "bad", "url": base + "/private"})
-            assert "error=connection" in blocked.headers["location"]
+            assert "error=address" in blocked.headers["location"]
             await web.post("/add", data={"name": "copy", "url": base + "/catalog/mcp?copy=1"})
             assert await names() == {"catalog__search", "copy__search"}
 
@@ -110,3 +110,64 @@ def test_usage_metadata():
                    {"text": "приватный текст"}, result, 0, 3, 1, 2, "ok")
     assert writes[0][-3:-1] == (40, 8)
     assert "приватный" not in str(writes)
+
+
+def test_upstream_credentials(tmp_path, monkeypatch):
+    import auth
+    import hub
+    import upstream
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(auth, "DB", str(tmp_path / "hub.sqlite"))
+    monkeypatch.setattr(upstream, "KEY_FILE", tmp_path / "test.key")
+    monkeypatch.delenv("HUB_URLS", raising=False)
+    password = secrets.token_urlsafe(24)
+    auth.set_password(password)
+    token = secrets.token_urlsafe(32)
+    url = "https://example.org/mcp"
+    expected = {"Authorization": "Bearer " + token}
+
+    async def verify(request):
+        if request.url != url or any(request.headers.get(k) != v for k, v in expected.items()):
+            return httpx.Response(401)
+        import json
+        body = json.loads(request.content)
+        if "id" not in body:
+            return httpx.Response(202)
+        result = {
+            "initialize": {"protocolVersion": "2025-03-26", "serverInfo": {"name": "test", "version": "1"},
+                           "capabilities": {"tools": {}}},
+            "tools/list": {"tools": [{"name": "ping", "inputSchema": {"type": "object"}}]},
+            "tools/call": {"content": [{"type": "text", "text": "pong"}]},
+        }[body["method"]]
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": result})
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(verify), **kw))
+    with TestClient(hub.app, base_url="http://localhost", headers={"Origin": "http://localhost"},
+                    follow_redirects=False) as web:
+        web.post("/login", data={"password": password})
+        auth.sql("UPDATE servers SET enabled=0")
+        form = dict(name="remote", url=url, mode="bearer", api_key=token)
+        assert web.post("/add", data=form).headers["location"] == "/"
+        page = web.get("/").text
+        assert "remote__ping" in page and token not in page
+        stored = auth.sql("SELECT credential FROM servers WHERE name='remote'")[0][0]
+        assert token.encode() not in stored
+        assert "error=key" in web.post("/add", data=dict(name="remote", edit=True, mode="keep",
+                                                         url=url+"/new")).headers["location"]
+        form.update(edit=True, mode="api_key")
+        assert "error=connection" in web.post("/add", data=form).headers["location"]
+        assert "remote__ping" in web.get("/").text
+        expected = {"X-API-Key": token}
+        assert web.post("/add", data=form).headers["location"] == "/"
+        assert "remote__ping" in web.get("/").text
+        created = web.post("/keys", data={"name": "bot"})
+        agent_key = re.search(r'id="token">([^<]+)', created.text)[1]
+        response = web.post("/mcp", headers={"Authorization": "Bearer " + agent_key,
+                            "Accept": "application/json, text/event-stream"},
+                            json={"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                  "params": {"name": "remote__ping", "arguments": {}}})
+        assert "pong" in response.text
+        assert token not in response.text
+        assert token not in web.get("/api/calls").text

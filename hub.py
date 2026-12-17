@@ -18,12 +18,13 @@ from starlette.routing import Route
 
 import auth
 import journal
+import upstream
 from auth import DB, sql
 from demo import catalog, payments
 
 BASE = "http://127.0.0.1:" + os.getenv("HUB_PORT", "8000")
 DEMOS = {"catalog": BASE + "/catalog/mcp", "payments": BASE + "/payments/mcp"}
-ALLOWED = set(DEMOS.values()) | set(os.getenv("HUB_URLS", "").split())
+
 server = Server("mcp-hub")
 manager = StreamableHTTPSessionManager(server, stateless=True, json_response=True)
 templates = Jinja2Templates(directory="templates")
@@ -32,10 +33,11 @@ templates = Jinja2Templates(directory="templates")
 @asynccontextmanager
 async def lifespan(app):
     sql("CREATE TABLE IF NOT EXISTS servers(name TEXT PRIMARY KEY, url TEXT UNIQUE, enabled INTEGER)")
+    upstream.setup()
     auth.setup()
     journal.setup(sql)
     for name, url in DEMOS.items():
-        sql("INSERT OR IGNORE INTO servers VALUES (?, ?, ?)", (name, url, name == "catalog"))
+        sql("INSERT OR IGNORE INTO servers(name,url,enabled) VALUES (?, ?, ?)", (name, url, name == "catalog"))
     async with manager.run(), catalog.session_manager.run(), payments.session_manager.run():
         yield
 
@@ -56,11 +58,13 @@ app.router.routes.append(Route("/mcp", Endpoint()))
 
 
 @asynccontextmanager
-async def connect(url):
-    if url not in ALLOWED:
+async def connect(url, credential=None):
+    if url not in DEMOS.values() and not upstream.allowed(url):
         raise ValueError("Запрещённый адрес")
     internal = url.partition("?")[0] in DEMOS.values()
-    headers = {"Authorization": auth.INTERNAL} if internal else {}
+    if internal and credential:
+        raise ValueError("Демосервер использует внутренний ключ")
+    headers = {"Authorization": auth.INTERNAL} if internal else upstream.headers(url, credential)
     async with asyncio.timeout(6), httpx.AsyncClient(
         follow_redirects=False, headers=headers, trust_env=not internal
     ) as client:
@@ -70,9 +74,9 @@ async def connect(url):
                 yield session
 
 
-async def discover(url):
+async def discover(url, credential=None):
     try:
-        async with connect(url) as session:
+        async with connect(url, credential) as session:
             page = await session.list_tools()
             tools = page.tools
             while page.nextCursor:
@@ -85,11 +89,11 @@ async def discover(url):
 
 @server.list_tools()
 async def list_tools():
-    rows = sql("SELECT name, url FROM servers WHERE enabled")
-    groups = await asyncio.gather(*(discover(url) for _, url in rows))
+    rows = sql("SELECT name, url, credential FROM servers WHERE enabled")
+    groups = await asyncio.gather(*(discover(url, key) for _, url, key in rows))
     return [
         tool.model_copy(update={"name": f"{name}__{tool.name}"})
-        for (name, _), group in zip(rows, groups)
+        for (name, _, _), group in zip(rows, groups)
         for tool in group or []
     ]
 
@@ -100,12 +104,12 @@ async def call_tool(name, arguments):
     start = time.perf_counter()
     connected = received = None
     prefix, _, tool = name.partition("__")
-    rows = sql("SELECT url FROM servers WHERE enabled AND name=?", (prefix,))
+    rows = sql("SELECT url,credential FROM servers WHERE enabled AND name=?", (prefix,))
     status = "disabled"
     message = "Инструмент недоступен"
     if rows and tool:
         try:
-            async with connect(rows[0][0]) as session:
+            async with connect(*rows[0]) as session:
                 connected = journal.elapsed(start)
                 result = await session.call_tool(tool, arguments)
                 received = journal.elapsed(start)
@@ -135,22 +139,49 @@ def calls():
 
 @app.get("/")
 async def dashboard(request: Request, error: str = ""):
-    rows = sql("SELECT * FROM servers ORDER BY name")
-    groups = await asyncio.gather(*(discover(url) for _, url, enabled in rows if enabled))
+    rows = sql("SELECT name,url,enabled,credential FROM servers ORDER BY name")
+    groups = await asyncio.gather(*(discover(url, key) for _, url, enabled, key in rows if enabled))
     active = iter(groups)
-    servers = [(name, url, enabled, next(active) if enabled else []) for name, url, enabled in rows]
+    servers = [(name, url, enabled, next(active) if enabled else [], bool(key))
+               for name, url, enabled, key in rows]
     return templates.TemplateResponse(request, "index.html", {
         "servers": servers, "endpoint": BASE + "/mcp", "error": error,
-        "available": sorted(ALLOWED.difference(row[1] for row in rows)),
+        "available": os.getenv("HUB_URLS", "").split(), "restricted": "HUB_URLS" in os.environ,
+        "demos": DEMOS,
     })
 
 
 @app.post("/add")
-async def add(name: str = Form(pattern="^[a-z][a-z0-9-]{0,23}$"), url: str = Form()):
-    if url not in ALLOWED or await discover(url) is None:
+async def add(name: str = Form(pattern="^[a-z][a-z0-9-]{0,23}$"), url: str = Form(),
+              mode: str = Form("none"), api_key: str = Form(""), edit: bool = Form(False)):
+    url = url.strip()
+    if name in DEMOS or not upstream.allowed(url):
+        return RedirectResponse("/?error=address", 303)
+    if edit:
+        previous = sql("SELECT url,credential FROM servers WHERE name=?", (name,))
+        if not previous:
+            return RedirectResponse("/?error=address", 303)
+    if mode == "keep":
+        if not edit or previous[0][0] != url or api_key:
+            return RedirectResponse("/?error=key", 303)
+        credential = previous[0][1]
+    else:
+        try:
+            credential = upstream.seal(url, mode, api_key.strip())
+        except (OSError, ValueError):
+            return RedirectResponse("/?error=key", 303)
+    if await discover(url, credential) is None:
         return RedirectResponse("/?error=connection", 303)
     try:
-        sql("INSERT INTO servers VALUES (?, ?, 1)", (name, url))
+        if edit:
+            updated = sql("""UPDATE servers SET url=?,credential=?
+                             WHERE name=? AND url=? AND credential IS ? RETURNING name""",
+                          (url, credential, name, *previous[0]))
+            if not updated:
+                return RedirectResponse("/?error=conflict", 303)
+        else:
+            sql("INSERT INTO servers(name,url,enabled,credential) VALUES (?, ?, 1, ?)",
+                (name, url, credential))
     except sqlite3.IntegrityError:
         return RedirectResponse("/?error=duplicate", 303)
     return RedirectResponse("/", 303)

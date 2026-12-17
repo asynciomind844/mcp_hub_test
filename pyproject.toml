@@ -11,6 +11,7 @@ dependencies = [
     "httpx",
     "tiktoken>=0.14.0",
     "tiktoken-offline>=0.1.1",
+    "cryptography>=51.0.1",
 ]
 
 [dependency-groups]
